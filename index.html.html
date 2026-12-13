@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 餐飲成本分析系統｜Cloudflare Pages</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    :root {
+      --navy: #0f172a;
+      --blue: #2563eb;
+      --amber: #f59e0b;
+      --emerald: #059669;
+      --rose: #dc2626;
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --text: #1e293b;
+      --muted: #64748b;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    header {
+      background: var(--navy);
+      color: #fff;
+      padding: 18px 28px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    header h1 { font-size: 1.25rem; font-weight: 700; }
+    header p { font-size: 0.85rem; color: #cbd5e1; }
+    .container { max-width: 1280px; margin: 24px auto; padding: 0 20px; }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 18px;
+      margin-bottom: 20px;
+    }
+    select, button, input[type="text"], input[type="file"] {
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      font-size: 0.92rem;
+      background: #fff;
+      color: var(--text);
+    }
+    button.primary {
+      background: var(--blue);
+      color: #fff;
+      border: none;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    button.primary:hover { background: #1d4ed8; }
+    button.secondary {
+      background: #f1f5f9;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 16px;
+      margin-bottom: 22px;
+    }
+    .kpi-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+    }
+    .kpi-label { font-size: 0.82rem; color: var(--muted); }
+    .kpi-val { font-size: 1.45rem; font-weight: 700; margin-top: 4px; }
+    .kpi-sub { font-size: 0.8rem; color: var(--muted); margin-top: 4px; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+      gap: 20px;
+      margin-bottom: 22px;
+    }
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 20px;
+      margin-bottom: 20px;
+    }
+    .panel h2 { font-size: 1.05rem; margin-bottom: 12px; color: var(--navy); }
+    .chat-box {
+      max-height: 360px;
+      overflow-y: auto;
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .msg { padding: 10px 14px; border-radius: 10px; max-width: 92%; white-space: pre-line; font-size: 0.92rem; }
+    .msg.user { background: var(--blue); color: #fff; align-self: flex-end; }
+    .msg.ai { background: #fff; border: 1px solid var(--border); align-self: flex-start; }
+    .chat-form { display: flex; gap: 10px; }
+    .chat-form input { flex: 1; }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+    .chip { font-size: 0.82rem; padding: 5px 10px; border-radius: 999px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; margin-top: 8px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 8px 10px; text-align: left; }
+    th { background: #f8fafc; font-weight: 700; }
+    .rec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+    .rec-card { border: 1px solid var(--border); border-radius: 10px; padding: 14px; background: #fcfcfd; }
+    .rec-card h3 { font-size: 0.95rem; margin-bottom: 6px; color: var(--blue); }
+    @media (max-width: 600px) {
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>AI 餐飲成本分析系統（Standard vs. Actual Cost）</h1>
+      <p>整合 2026 年 8 月 15 個成本中心盤點（帳面與實盤落差）、菜色價差／量差拆解與份量抽測紀錄</p>
+    </div>
+    <div>
+      <button class="secondary" onclick="exportCSV()">匯出差異報表 (.csv)</button>
+      <button class="primary" onclick="exportMarkdown()">匯出摘要報告 (.md)</button>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="toolbar">
+      <label>
+        餐廳篩選：
+        <select id="restaurantFilter" onchange="refreshAll()">
+          <option value="ALL">全部餐廳（咖啡廳＋醉月樓）</option>
+          <option value="咖啡廳">咖啡廳</option>
+          <option value="醉月樓">醉月樓</option>
+        </select>
+      </label>
+      <label>
+        匯入更新 Excel（.xlsx）：
+        <input type="file" id="excelInput" accept=".xlsx,.xls" onchange="handleExcelUpload(event)" />
+      </label>
+      <span id="dataStatus" style="font-size:0.84rem;color:var(--muted);">目前載入：內建專案基準資料（可隨時上傳最新 .xlsx 覆蓋）</span>
+    </div>
+
+    <div class="kpi-grid" id="kpiGrid"></div>
+
+    <div class="grid-2">
+      <div class="panel">
+        <h2>各菜色價差／量差堆疊圖（Price vs. Usage Variance）</h2>
+        <canvas id="varianceChart" height="220"></canvas>
+      </div>
+      <div class="panel">
+        <h2>成本中心真實盤差率排行圖（帳面與實盤落差 ÷ 銷貨成本 %）</h2>
+        <canvas id="inventoryChart" height="220"></canvas>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>AI 成本分析聊天視窗</h2>
+      <div class="chips">
+        <button class="chip secondary" onclick="askPreset('整體成本差異與主因為何？')">整體成本差異主因</button>
+        <button class="chip secondary" onclick="askPreset('Price Variance 表現如何？')">Price Variance 分析</button>
+        <button class="chip secondary" onclick="askPreset('Usage Variance 與份量抽測狀況？')">Usage Variance 與抽測</button>
+        <button class="chip secondary" onclick="askPreset('食材浪費與盤點落差分析')">食材浪費與盤點落差</button>
+        <button class="chip secondary" onclick="askPreset('如何降低 Food Cost？')">降低 Food Cost 建議</button>
+      </div>
+      <div class="chat-box" id="chatBox"></div>
+      <form class="chat-form" onsubmit="handleChatSubmit(event)">
+        <input type="text" id="chatInput" placeholder="輸入問題，例如：醉月樓成本差異、烤羊排量差、如何降低 Food Cost..." />
+        <button type="submit" class="primary">送出</button>
+      </form>
+    </div>
+
+    <div class="panel">
+      <h2>降低 Food Cost 具體改善建議</h2>
+      <div class="rec-grid">
+        <div class="rec-card">
+          <h3>1. 份量定重與標準器皿</h3>
+          <p>高超量菜色（如鮮蝦冷盤、蔥燒海參、炙燒和牛壽司）配置電子秤、標準量勺與定重分切，降低出餐份量超給。</p>
+        </div>
+        <div class="rec-card">
+          <h3>2. 備料損耗與邊角料再利用</h3>
+          <p>針對量差佔比較高的菜色（如烤羊排、清蒸石斑）建立修整率檢核，可食邊角料轉用於高湯、餡料或員工餐。</p>
+        </div>
+        <div class="rec-card">
+          <h3>3. 抽測品管與跨部門調撥時效</h3>
+          <p>統一抽測超量判定閾值並納入廚房主管與領班 KPI；針對點心坊、大廳茶軒等單位落實轉撥單當日入帳。</p>
+        </div>
+        <div class="rec-card">
+          <h3>4. 採購議價與標準成本卡校準</h3>
+          <p>針對高價差食材（如脆皮燒鴨、和牛、海鮮）採行分批鎖價或複數比價，並定期更新標準食譜單價。</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>菜色成本差異明細彙總</h2>
+      <div style="overflow-x:auto;">
+        <table id="dishTable">
+          <thead>
+            <tr>
+              <th>餐廳</th>
+              <th>菜色名稱</th>
+              <th>製作份數</th>
+              <th>標準成本合計</th>
+              <th>實際成本合計</th>
+              <th>Price Variance</th>
+              <th>Usage Variance</th>
+              <th>總差異</th>
+              <th>差異率</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // 內建核心彙總與代表性資料（源自 Excel 原始檔；支援上傳 .xlsx 即時替換）
+    let state = {
+      inventory: [
+        { code: "TNFLL", name: "大廳茶軒", cogs: 47605.24, gap: 580.99 },
+        { code: "TNFPK", name: "點心坊", cogs: 256242.95, gap: 2067.28 },
+        { code: "TNFBWK", name: "宴會西廚", cogs: 21027.35, gap: 65.90 },
+        { code: "TNFTSK", name: "品香坊廚房", cogs: 447227.31, gap: -720.66 },
+        { code: "TNFCC", name: "備餐廚", cogs: 191490.13, gap: 191.03 },
+        { code: "TNFBQT", name: "宴會廳服務", cogs: 9602.76, gap: -5.81 },
+        { code: "TNFCFK", name: "咖啡廳廚房", cogs: 3812272.08, gap: 2036.25 },
+        { code: "TNFLLK", name: "大廳茶軒廚房", cogs: 47567.31, gap: -10.78 },
+        { code: "TNFSK", name: "員工餐廳廚房", cogs: 671547.64, gap: -145.52 },
+        { code: "TNFSPK", name: "醉月樓廚房", cogs: 1261087.22, gap: -249.88 },
+        { code: "TNFBCK", name: "宴會中廚", cogs: 550256.92, gap: -80.17 },
+        { code: "TNFSPS", name: "醉月樓服務", cogs: 25679.81, gap: -1.74 },
+        { code: "TNFCFS", name: "咖啡廳外場", cogs: 207790.67, gap: -7.36 },
+        { code: "TNFTS", name: "品香坊服務", cogs: 26897.19, gap: -0.01 },
+        { code: "TNFMC", name: "月餅與粽子", cogs: 5280.00, gap: 0.00 }
+      ],
+      dishes: [
+        { restaurant: "醉月樓", dish: "脆皮燒鴨", servings: 1911, stdCost: 722164.80, actCost: 862304.08, priceVar: 68911.48, usageVar: 71227.80, totalVar: 140139.28 },
+        { restaurant: "醉月樓", dish: "蔥燒海參", servings: 1976, stdCost: 659237.45, actCost: 774841.05, priceVar: 36624.90, usageVar: 78978.70, totalVar: 115603.60 },
+        { restaurant: "醉月樓", dish: "清蒸石斑", servings: 2012, stdCost: 521296.35, actCost: 609685.53, priceVar: 27661.38, usageVar: 60727.80, totalVar: 88389.18 },
+        { restaurant: "醉月樓", dish: "砂鍋魚頭", servings: 1977, stdCost: 553300.40, actCost: 638076.58, priceVar: 32476.08, usageVar: 52300.10, totalVar: 84776.18 },
+        { restaurant: "咖啡廳", dish: "烤羊排", servings: 2087, stdCost: 250297.08, actCost: 290365.24, priceVar: 11239.36, usageVar: 28828.80, totalVar: 40068.16 },
+        { restaurant: "咖啡廳", dish: "炙燒和牛壽司", servings: 2409, stdCost: 207097.92, actCost: 244341.61, priceVar: 16732.33, usageVar: 20511.36, totalVar: 37243.69 },
+        { code: null, restaurant: "咖啡廳", dish: "鮮蝦冷盤", servings: 2197, stdCost: 106127.28, actCost: 125099.33, priceVar: 8467.97, usageVar: 10504.08, totalVar: 18972.05 },
+        { restaurant: "咖啡廳", dish: "松露野菇燉飯", servings: 1985, stdCost: 85197.60, actCost: 101363.00, priceVar: 5918.36, usageVar: 10247.04, totalVar: 16165.40 }
+      ],
+      avgPortionOverrunPct: 12.34
+    };
+
+    let varChartInstance = null;
+    let invChartInstance = null;
+
+    function fmtNum(n) {
+      return Number(n || 0).toLocaleString("zh-TW", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function getFilteredDishes() {
+      const sel = document.getElementById("restaurantFilter").value;
+      return sel === "ALL" ? state.dishes : state.dishes.filter(d => d.restaurant === sel);
+    }
+
+    function renderKPIs(filteredDishes) {
+      const stdSum = filteredDishes.reduce((a, b) => a + b.stdCost, 0);
+      const actSum = filteredDishes.reduce((a, b) => a + b.actCost, 0);
+      const pvSum = filteredDishes.reduce((a, b) => a + b.priceVar, 0);
+      const uvSum = filteredDishes.reduce((a, b) => a + b.usageVar, 0);
+      const totVar = filteredDishes.reduce((a, b) => a + b.totalVar, 0);
+      const rate = stdSum ? (totVar / stdSum * 100) : 0;
+      const pvPct = totVar ? (pvSum / totVar * 100) : 0;
+      const uvPct = totVar ? (uvSum / totVar * 100) : 0;
+
+      const totCogs = state.inventory.reduce((a, b) => a + b.cogs, 0);
+      const totGap = state.inventory.reduce((a, b) => a + b.gap, 0);
+      const gapPct = totCogs ? (totGap / totCogs * 100) : 0;
+
+      document.getElementById("kpiGrid").innerHTML = `
+        <div class="kpi-card">
+          <div class="kpi-label">標準成本合計（Standard Cost）</div>
+          <div class="kpi-val">${fmtNum(stdSum)} 元</div>
+          <div class="kpi-sub">實際成本：${fmtNum(actSum)} 元</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">總成本差異（Total Variance）</div>
+          <div class="kpi-val" style="color:var(--rose);">+${fmtNum(totVar)} 元</div>
+          <div class="kpi-sub">差異率：+${rate.toFixed(2)}%</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Price Variance / Usage Variance</div>
+          <div class="kpi-val" style="font-size:1.15rem;">+${fmtNum(pvSum)} / +${fmtNum(uvSum)}</div>
+          <div class="kpi-sub">價差 ${pvPct.toFixed(1)}% ｜ 量差 ${uvPct.toFixed(1)}%</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">份量抽測平均超量 / 8月盤差率</div>
+          <div class="kpi-val" style="color:var(--blue);">+${state.avgPortionOverrunPct.toFixed(2)}%</div>
+          <div class="kpi-sub">全館盤差淨額：+${fmtNum(totGap)} 元（${gapPct >= 0 ? "+" : ""}${gapPct.toFixed(4)}%）</div>
+        </div>
+      `;
+    }
+
+    function renderCharts(filteredDishes) {
+      const sortedDishes = [...filteredDishes].sort((a, b) => b.totalVar - a.totalVar);
+      const vCtx = document.getElementById("varianceChart").getContext("2d");
+      if (varChartInstance) varChartInstance.destroy();
+      varChartInstance = new Chart(vCtx, {
+        type: "bar",
+        data: {
+          labels: sortedDishes.map(d => `${d.restaurant}-${d.dish}`),
+          datasets: [
+            { label: "Price Variance (價差)", data: sortedDishes.map(d => d.priceVar), backgroundColor: "#f59e0b" },
+            { label: "Usage Variance (量差)", data: sortedDishes.map(d => d.usageVar), backgroundColor: "#2563eb" }
+          ]
+        },
+        options: {
+          responsive: true,
+          scales: {
+            x: { stacked: true },
+            y: { stacked: true }
+          }
+        }
+      });
+
+      const invSorted = [...state.inventory]
+        .map(x => ({ ...x, ratioPct: x.cogs ? (x.gap / x.cogs * 100) : 0 }))
+        .sort((a, b) => Math.abs(b.ratioPct) - Math.abs(a.ratioPct))
+        .slice(0, 10);
+
+      const iCtx = document.getElementById("inventoryChart").getContext("2d");
+      if (invChartInstance) invChartInstance.destroy();
+      invChartInstance = new Chart(iCtx, {
+        type: "bar",
+        data: {
+          labels: invSorted.map(x => `${x.code} ${x.name}`),
+          datasets: [{
+            label: "帳面與實盤落差 / 銷貨成本 (%)",
+            data: invSorted.map(x => Number(x.ratioPct.toFixed(4))),
+            backgroundColor: invSorted.map(x => x.ratioPct >= 0 ? "#059669" : "#dc2626")
+          }]
+        },
+        options: {
+          indexAxis: "y",
+          responsive: true
+        }
+      });
+    }
+
+    function renderTable(filteredDishes) {
+      const tbody = document.querySelector("#dishTable tbody");
+      tbody.innerHTML = filteredDishes.map(d => {
+        const rate = d.stdCost ? (d.totalVar / d.stdCost * 100).toFixed(2) : "0.00";
+        return `
+          <tr>
+            <td>${d.restaurant}</td>
+            <td>${d.dish}</td>
+            <td>${d.servings.toLocaleString()}</td>
+            <td>${fmtNum(d.stdCost)}</td>
+            <td>${fmtNum(d.actCost)}</td>
+            <td>+${fmtNum(d.priceVar)}</td>
+            <td>+${fmtNum(d.usageVar)}</td>
+            <td><strong>+${fmtNum(d.totalVar)}</strong></td>
+            <td>+${rate}%</td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function generateReply(query) {
+      const q = query.trim();
+      const targetList = q.includes("咖啡廳")
+        ? state.dishes.filter(d => d.restaurant === "咖啡廳")
+        : q.includes("醉月樓")
+        ? state.dishes.filter(d => d.restaurant === "醉月樓")
+        : getFilteredDishes();
+
+      const scope = q.includes("咖啡廳") ? "咖啡廳" : q.includes("醉月樓") ? "醉月樓" : "目前篩選範圍";
+      const stdSum = targetList.reduce((a, b) => a + b.stdCost, 0);
+      const actSum = targetList.reduce((a, b) => a + b.actCost, 0);
+      const pvSum = targetList.reduce((a, b) => a + b.priceVar, 0);
+      const uvSum = targetList.reduce((a, b) => a + b.usageVar, 0);
+      const totVar = targetList.reduce((a, b) => a + b.totalVar, 0);
+
+      if (q.includes("降低") || q.toLowerCase().includes("food cost") || q.includes("建議")) {
+        return `【降低 Food Cost 建議】\n1. 量控優先：出餐檯配置電子秤與標準量勺，高超量品項落實定重分切。\n2. 損耗控管：建立備料修整率檢核與邊角料再利用機制，並統一抽測超量判定閾值。\n3. 價控並行：對高價差食材進行分批鎖價或複數比價，並動態更新標準食譜單價。`;
+      }
+      if (q.includes("浪費") || q.includes("盤點") || q.includes("落差") || q.includes("抽測")) {
+        const totCogs = state.inventory.reduce((a, b) => a + b.cogs, 0);
+        const totGap = state.inventory.reduce((a, b) => a + b.gap, 0);
+        return `【食材浪費、盤點與抽測分析】\n• 8 月 15 個成本中心總銷貨成本 ${fmtNum(totCogs)} 元，帳面與實盤落差淨額 +${fmtNum(totGap)} 元（+${(totGap / totCogs * 100).toFixed(4)}%），全館帳實大致相符。\n• 份量抽測平均超量率 +${state.avgPortionOverrunPct.toFixed(2)}%，主要浪費來自出餐超量、修整耗損及部分成本中心跨部門轉撥時差。`;
+      }
+      if (q.toLowerCase().includes("price") || q.includes("價差")) {
+        return `【Price Variance 分析｜${scope}】\n• 價格差異合計：+${fmtNum(pvSum)} 元（佔總差異 ${totVar ? (pvSum / totVar * 100).toFixed(2) : 0}%）。\n• 原因與建議：實際進價高於標準單價或成本卡未及時調整，建議採行議價鎖價與標準單價動態更新。`;
+      }
+      if (q.toLowerCase().includes("usage") || q.includes("量差")) {
+        return `【Usage Variance 分析｜${scope}】\n• 用量差異合計：+${fmtNum(uvSum)} 元（佔總差異 ${totVar ? (uvSum / totVar * 100).toFixed(2) : 0}%），抽測平均超量率 +${state.avgPortionOverrunPct.toFixed(2)}%。\n• 原因與建議：現場份量超給與備料修整損耗推升用量，建議強化定重出餐與修整率追蹤。`;
+      }
+      return `【成本差異分析｜${scope}】\n• 標準成本：${fmtNum(stdSum)} 元｜實際成本：${fmtNum(actSum)} 元\n• 總成本差異：+${fmtNum(totVar)} 元（+${stdSum ? (totVar / stdSum * 100).toFixed(2) : 0}%）\n• 拆解：Price Variance +${fmtNum(pvSum)} 元（${totVar ? (pvSum / totVar * 100).toFixed(1) : 0}%）＋ Usage Variance +${fmtNum(uvSum)} 元（${totVar ? (uvSum / totVar * 100).toFixed(1) : 0}%）。\n• 主因與建議：用量差異佔比高於價格差異，建議優先控管出餐份量與廚房損耗，並同步檢視高價差食材採購單價。`;
+    }
+
+    function appendMessage(role, text) {
+      const box = document.getElementById("chatBox");
+      const div = document.createElement("div");
+      div.className = `msg ${role}`;
+      div.textContent = text;
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function askPreset(q) {
+      appendMessage("user", q);
+      appendMessage("ai", generateReply(q));
+    }
+
+    function handleChatSubmit(e) {
+      e.preventDefault();
+      const input = document.getElementById("chatInput");
+      const q = input.value.trim();
+      if (!q) return;
+      appendMessage("user", q);
+      appendMessage("ai", generateReply(q));
+      input.value = "";
+    }
+
+    function handleExcelUpload(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        const data = new Uint8Array(e.target.result);
+        const wb = XLSX.read(data, { type: "array" });
+
+        if (wb.Sheets["盤點差異彙總_真實"]) {
+          const invRows = XLSX.utils.sheet_to_json(wb.Sheets["盤點差異彙總_真實"]);
+          if (invRows.length) {
+            state.inventory = invRows.map(r => ({
+              code: String(r["成本中心代碼"] || ""),
+              name: String(r["成本中心名稱"] || ""),
+              cogs: Number(r["銷貨成本"] || 0),
+              gap: Number(r["帳面與實盤落差"] || 0)
+            }));
+          }
+        }
+
+        if (wb.Sheets["標準成本與實際成本比較"]) {
+          const stdRows = XLSX.utils.sheet_to_json(wb.Sheets["標準成本與實際成本比較"]);
+          if (stdRows.length) {
+            const map = new Map();
+            stdRows.forEach(r => {
+              const key = `${r["餐廳"]}__${r["菜色名稱"]}`;
+              if (!map.has(key)) {
+                map.set(key, {
+                  restaurant: String(r["餐廳"] || ""),
+                  dish: String(r["菜色名稱"] || ""),
+                  servings: 0, stdCost: 0, actCost: 0, priceVar: 0, usageVar: 0, totalVar: 0
+                });
+              }
+              const cur = map.get(key);
+              cur.servings += Number(r["製作份數"] || 0);
+              cur.stdCost += Number(r["標準成本合計"] || 0);
+              cur.actCost += Number(r["實際成本合計"] || 0);
+              cur.priceVar += Number(r["價格差異"] || 0);
+              cur.usageVar += Number(r["用量差異"] || 0);
+              cur.totalVar += Number(r["總差異"] || 0);
+            });
+            state.dishes = Array.from(map.values());
+          }
+        }
+
+        if (wb.Sheets["份量抽測紀錄"]) {
+          const porRows = XLSX.utils.sheet_to_json(wb.Sheets["份量抽測紀錄"]);
+          if (porRows.length) {
+            const sumRate = porRows.reduce((acc, r) => acc + Number(r["差異率"] || 0), 0);
+            state.avgPortionOverrunPct = (sumRate / porRows.length) * 100;
+          }
+        }
+
+        document.getElementById("dataStatus").textContent = `已載入檔案：${file.name}`;
+        refreshAll();
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    function exportCSV() {
+      const rows = getFilteredDishes();
+      const headers = ["餐廳", "菜色名稱", "製作份數", "標準成本合計", "實際成本合計", "價格差異", "用量差異", "總差異"];
+      const lines = [headers.join(",")];
+      rows.forEach(d => {
+        lines.push([d.restaurant, d.dish, d.servings, d.stdCost.toFixed(2), d.actCost.toFixed(2), d.priceVar.toFixed(2), d.usageVar.toFixed(2), d.totalVar.toFixed(2)].join(","));
+      });
+      downloadFile(lines.join("\n"), "餐飲成本差異分析報表.csv", "text/csv;charset=utf-8;");
+    }
+
+    function exportMarkdown() {
+      const rows = getFilteredDishes();
+      const stdSum = rows.reduce((a, b) => a + b.stdCost, 0);
+      const actSum = rows.reduce((a, b) => a + b.actCost, 0);
+      const pvSum = rows.reduce((a, b) => a + b.priceVar, 0);
+      const uvSum = rows.reduce((a, b) => a + b.usageVar, 0);
+      const totVar = rows.reduce((a, b) => a + b.totalVar, 0);
+      const md = [
+        "# AI 餐飲成本分析摘要報告",
+        `- 標準成本合計：${fmtNum(stdSum)} 元`,
+        `- 實際成本合計：${fmtNum(actSum)} 元`,
+        `- 總成本差異：+${fmtNum(totVar)} 元`,
+        `- Price Variance：+${fmtNum(pvSum)} 元`,
+        `- Usage Variance：+${fmtNum(uvSum)} 元`,
+        `- 份量抽測平均超量率：+${state.avgPortionOverrunPct.toFixed(2)}%`
+      ].join("\n");
+      downloadFile(md, "餐飲成本分析摘要報告.md", "text/markdown;charset=utf-8;");
+    }
+
+    function downloadFile(content, filename, mime) {
+      const blob = new Blob(["\uFEFF" + content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function refreshAll() {
+      const filtered = getFilteredDishes();
+      renderKPIs(filtered);
+      renderCharts(filtered);
+      renderTable(filtered);
+    }
+
+    appendMessage("ai", "您好！我是 AI 餐飲成本分析助手。您可以詢問成本差異、Price Variance、Usage Variance、食材浪費／盤點與抽測，或如何降低 Food Cost。");
+    refreshAll();
+  </script>
+</body>
+</html>
